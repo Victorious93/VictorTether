@@ -50,6 +50,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -189,7 +190,7 @@ class TetherService : Service() {
                     recovery.save(config, SessionCheckpoint(upstream.kind, deadline, groupKey))
                 }
                 val groupLost = serveConnection(config, hotspot, backend as? WifiDirectBackend, upstream, stats, deadline)
-                if (!groupLost) return
+                if (!DirectSessionPolicy.shouldRecover(groupLost, currentCoroutineContext().isActive, timeLeft(deadline), attempt)) return
             } catch (e: HotspotException) {
                 if (attempt == 0 || attempt == MAX_DIRECT_RESTARTS) throw e
             } finally {
@@ -218,17 +219,23 @@ class TetherService : Service() {
 
         try {
             while (timeLeft(deadline) > 0) {
-                if (direct != null && hotspot != null && SystemClock.elapsedRealtime() >= nextGroupCheck) {
-                    when (direct.groupIsActive(hotspot.ssid)) {
-                        false -> missingGroupReports++
-                        true -> missingGroupReports = 0
-                        null -> Unit  // A missing callback is not confirmation of a lost group.
-                    }
-                    if (missingGroupReports >= 2) {
+                if (direct != null && hotspot != null) {
+                    if (direct.hasConfirmedLoss()) {
                         showReconnecting("Android disconnected the Wi-Fi Direct group.")
                         return true
                     }
-                    nextGroupCheck = SystemClock.elapsedRealtime() + GROUP_CHECK_INTERVAL
+                    if (SystemClock.elapsedRealtime() >= nextGroupCheck) {
+                        when (direct.groupIsActive(hotspot.ssid)) {
+                            false -> missingGroupReports++
+                            true -> missingGroupReports = 0
+                            null -> Unit  // A missing callback is not confirmation of a lost group.
+                        }
+                        if (DirectSessionPolicy.pollConfirmsLoss(missingGroupReports)) {
+                            showReconnecting("Android disconnected the Wi-Fi Direct group.")
+                            return true
+                        }
+                        nextGroupCheck = SystemClock.elapsedRealtime() + GROUP_CHECK_INTERVAL
+                    }
                 }
 
                 val network = upstream.active()
@@ -387,8 +394,8 @@ class TetherService : Service() {
         const val ACTION_STOP = "com.victorious.tether.STOP"
         private const val CHANNEL = "session"
         private const val NOTIFICATION_ID = 42
-        private const val GROUP_CHECK_INTERVAL = 3_000L
-        private const val MAX_DIRECT_RESTARTS = 3
+        private const val GROUP_CHECK_INTERVAL = DirectSessionPolicy.GROUP_CHECK_INTERVAL
+        private const val MAX_DIRECT_RESTARTS = DirectSessionPolicy.MAX_DIRECT_RESTARTS
 
         fun start(context: Context) =
             ContextCompat.startForegroundService(context, Intent(context, TetherService::class.java))

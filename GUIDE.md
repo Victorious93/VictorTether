@@ -1,6 +1,6 @@
 # Victorious Tether — Victorious Framework living guide
 
-_Last synchronised with the Wi-Fi Direct and proxy feature preview. Update this file in the same commit as any behaviour change._
+_Last synchronised with the integration of the proxy-dns preview onto main, including confirmed Wi-Fi Direct group-loss recovery. Update this file in the same commit as any behaviour change._
 
 ## 1. Status
 
@@ -14,7 +14,7 @@ _Last synchronised with the Wi-Fi Direct and proxy feature preview. Update this 
 | Finished | Per-IP client access controls, traffic totals, nicknames, bandwidth and transfer limits |
 | Finished (unverified on device) | Shizuku backend: Stealth without root |
 | Finished (logic tested, UI unverified) | Upstream check shows what you are sharing and warns when starting the hotspot may interrupt the connection |
-| Finished (unverified on device) | Wi-Fi Direct mode with Wi-Fi-bound proxy connections and group recovery, and a tools panel |
+| Finished (logic tested, unverified on device) | Wi-Fi Direct mode with band selection, Wi-Fi-bound proxy connections, confirmed group-loss handling and bounded recovery, and a tools panel |
 | Finished (unverified on device) | Android USB tethering proxy mode, Wi-Fi or mobile upstream selection and opt-in service recovery |
 | Deferred | Release signing |
 | Abandoned | Copying/decompiling the reference app (see §6) |
@@ -104,12 +104,14 @@ Simultaneous Wi-Fi and Wi-Fi Direct depends on the phone. The public Wi-Fi Direc
 
 If the session starts with Wi-Fi as its upstream, outbound proxy connections and DNS stay bound to Wi-Fi. The proxy pauses when Android stops reporting Wi-Fi as the active route and resumes when it returns. When Android drops the Direct group, the foreground service tries to recreate it up to three times. Stop and the original auto-stop deadline still apply. Clients may need to reconnect to the recreated group, especially if Android assigns a new name or password.
 
+When Android drops a Direct group that this session owns, loss is confirmed before anything else happens. While the session is active, `WifiDirectBackend` listens for `WIFI_P2P_CONNECTION_CHANGED_ACTION`. A loss is only suspected when `shouldCheckForLoss` is true (the session is running and the broadcast says the group is not formed). The backend then waits 1.5 s and confirms with `requestGroupInfo`. Events during setup, teardown and after Stop are ignored, so a late broadcast cannot start recovery. A confirmed loss, or two consecutive poll misses as a fallback, starts bounded recovery (up to three reconnects), still limited by the original auto-stop deadline. Manual Stop cancels recovery, discards the session checkpoint, and removes only a group this session owns or that matches a restored identity hash. An unrelated Wi-Fi Direct group is left alone. These decision rules are unit-tested; the broadcast path itself is not verified on a device. P2P callbacks arrive on the main looper, so the watcher never blocks the main thread waiting for them.
+
 **Tools** can check Wi-Fi Direct support, scan for peers, show the group and members, or remove a group while the app has no sharing session. Android can report placeholder hardware addresses to apps.
 
 ## 4e. Proxy behavior and uptime
 
 - **Upstream network** can follow the active network or request a specific Wi-Fi or cellular route. Bound connections, UDP sockets and DNS use the same network. When the selected network goes away, clients wait for it to return.
-- **USB tethering** requires Android’s USB tethering switch. VictorTether looks for a private IPv4 address on `rndis`, `usb` or `ncm` interfaces. Device-specific interfaces with other names may require **Proxy only** and manual endpoint selection.
+- **USB tethering** requires Android's USB tethering switch. VictorTether looks for a private IPv4 address on `rndis`, `usb` or `ncm` interfaces. Device-specific interfaces with other names may require **Proxy only** and manual endpoint selection.
 - **Clients** shows successful proxy admissions by source IP. Each IP shares a rate and byte quota across connections. Rules affect the proxy only. SOCKS4a is offered when proxy authentication is off.
 - **Restore session after Android restarts the service** is opt-in for proxy and Wi-Fi Direct modes. The persisted checkpoint keeps the selected route, timer and an identity hash for the Direct group. When Android restarts the service, VictorTether can resume its own group or create a new one. Stop discards the checkpoint. Client rules and their latest sampled counters are stored locally only for recoverable sessions.
 
@@ -130,7 +132,7 @@ TetherFuseNet `20260427-1` is published by pyamsoft under `com.pyamsoft.tetherfi
 ## 7. Maintenance
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug lintDebug   # must stay green
+./gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug   # must stay green; Actions uses JDK 21
 # APK: app/build/outputs/apk/debug/Victorious-Tether-<version>-debug.apk
 ```
 CI (`.github/workflows/build.yml`) does the same and uploads the APK. Bump `versionCode/versionName` in `app/build.gradle.kts`. For a release build you must create your own keystore; none is committed.
@@ -140,3 +142,5 @@ CI (`.github/workflows/build.yml`) does the same and uploads the APK. Bump `vers
 1. Device-test every path in §1's "not verified" list; fix what breaks.
 2. Confirm on a device that the shell user can run SoftApControl (see §4b); add a fallback message if not.
 3. Release signing and reproducible build notes.
+
+See [ROADMAP.md](ROADMAP.md) for the current remaining-work list and the physical-device test matrix.

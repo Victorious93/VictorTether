@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
 
         val toolsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasWifi = it }
 
-        VictoriousTheme(config.themeMode, config.dynamicColors) {
+        VictoriousTheme {
             MainScreen(
                 hasWifiPermission = hasWifi,
                 onNeedWifiPermission = { toolsPermission.launch(wifiPermission()) },

@@ -52,8 +52,6 @@ enum class ProxyIdleTimeout(val label: String, val millis: Int) {
     MINUTE("1 minute", 60_000), FIVE_MINUTES("5 minutes", 300_000), UNLIMITED("No idle timeout", 0),
 }
 
-enum class ThemeMode(val label: String) { DARK("Dark"), LIGHT("Light"), SYSTEM("Follow system") }
-
 data class Config(
     val mode: Mode = Mode.PROXY_LOCAL,
     val privilege: Privilege = Privilege.ROOT,
@@ -75,8 +73,6 @@ data class Config(
     val holdCpuAwake: Boolean = true,
     val keepScreenOn: Boolean = false,
     val resumeAfterKill: Boolean = false,
-    val themeMode: ThemeMode = ThemeMode.DARK,
-    val dynamicColors: Boolean = false,
     val haptics: Boolean = false,
 ) {
     /** Human-readable problems that would stop the session from starting. Empty = OK. */
@@ -146,8 +142,6 @@ class ConfigStore(context: Context) {
             holdCpuAwake = sp.getBoolean("holdCpuAwake", d.holdCpuAwake),
             keepScreenOn = sp.getBoolean("keepScreenOn", d.keepScreenOn),
             resumeAfterKill = sp.getBoolean("resumeAfterKill", d.resumeAfterKill),
-            themeMode = ThemeMode.entries.firstOrNull { it.name == sp.getString("themeMode", null) } ?: d.themeMode,
-            dynamicColors = sp.getBoolean("dynamicColors", d.dynamicColors),
             haptics = sp.getBoolean("haptics", d.haptics),
         )
         // Persist generated secrets so they stay stable between launches.
@@ -170,8 +164,6 @@ class ConfigStore(context: Context) {
             .putBoolean("holdCpuAwake", c.holdCpuAwake)
             .putBoolean("keepScreenOn", c.keepScreenOn)
             .putBoolean("resumeAfterKill", c.resumeAfterKill)
-            .putString("themeMode", c.themeMode.name)
-            .putBoolean("dynamicColors", c.dynamicColors)
             .putBoolean("haptics", c.haptics)
             .apply()
     }

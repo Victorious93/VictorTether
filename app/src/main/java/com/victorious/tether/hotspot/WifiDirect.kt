@@ -1,19 +1,29 @@
 package com.victorious.tether.hotspot
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import com.victorious.tether.data.Config
 import com.victorious.tether.data.DirectBand
 import com.victorious.tether.data.HotspotInfo
+import com.victorious.tether.service.DirectSessionPolicy
 import com.victorious.tether.service.fingerprint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -190,11 +200,34 @@ class WifiDirect(private val context: Context) {
     }
 }
 
-/** Owns a Wi-Fi Direct group for proxy clients. */
-class WifiDirectBackend(context: Context, private val previousGroupKey: String? = null) : HotspotBackend {
+
+/**
+ * Owns a Wi-Fi Direct group for proxy clients.
+ *
+ * Watches [WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION]. A loss is only
+ * suspected while this session is active and the system says the group is not
+ * formed ([shouldCheckForLoss]). After a 1.5 s settle and a confirming
+ * `groupInfo()` miss, [hasConfirmedLoss] becomes true so [TetherService] can
+ * start bounded recovery instead of leaving the UI saying the session is
+ * still online. Manual [stop] cancels the watcher so a late broadcast cannot
+ * be treated as a loss. An unrelated group is never adopted or torn down.
+ */
+class WifiDirectBackend(
+    context: Context,
+    private val previousGroupKey: String? = null,
+) : HotspotBackend {
+    private val appContext = context.applicationContext
     private val direct = WifiDirect(context)
+    // Main dispatcher on purpose: P2P callbacks arrive on the main looper, so never block it.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private var ownsGroup = false
     private var groupName: String? = null
+
+    /** Only true between a successful start and our own stop, so setup/teardown events are ignored. */
+    @Volatile private var active = false
+    @Volatile private var confirmedLoss = false
+    private var receiver: BroadcastReceiver? = null
 
     override suspend fun start(config: Config): HotspotInfo {
         val existing = withTimeoutOrNull(3_000) { ExistingGroup(direct.groupInfo()) }
@@ -227,34 +260,93 @@ class WifiDirectBackend(context: Context, private val previousGroupKey: String? 
             }
             ownerAddress
         } ?: throw HotspotException("The Wi-Fi Direct group has no usable IPv4 address.")
+        watchForGroupLoss()
+        confirmedLoss = false
+        active = true
         return HotspotInfo(group.networkName, group.passphrase, hidden = false, proxyAddress = address)
     }
 
-    suspend fun groupIsActive(name: String): Boolean? = withTimeoutOrNull(1_500) {
-        val group = direct.groupInfo()
-        group?.isOwner == true && group.networkName == name
+    fun hasConfirmedLoss(): Boolean = confirmedLoss
+
+    suspend fun groupIsActive(name: String): Boolean? {
+        if (confirmedLoss) return false
+        return withTimeoutOrNull(1_500) {
+            val group = direct.groupInfo()
+            group?.isOwner == true && group.networkName == name
+        }
     }
 
     override suspend fun stop() {
+        active = false
+        unwatch()
         try {
             if (ownsGroup || previousGroupKey != null) withTimeoutOrNull(4_000) {
                 val group = direct.groupInfo()
-                val ours = if (ownsGroup) (groupName == null && group == null) ||
-                    (group?.isOwner == true && (groupName == null || group.networkName == groupName))
-                    else matchesRecoveredGroup(group)
+                val ours = DirectSessionPolicy.shouldRemoveGroupOnStop(
+                    ownsGroup = ownsGroup,
+                    groupName = groupName,
+                    existingName = group?.networkName,
+                    existingIsOwner = group?.isOwner,
+                    matchesRecoveredGroup = matchesRecoveredGroup(group),
+                )
                 if (ours) direct.removeGroup()
             }
         } finally {
             ownsGroup = false
             groupName = null
+            confirmedLoss = false
             direct.close()
         }
     }
 
-    private fun matchesRecoveredGroup(group: DirectGroup?) = previousGroupKey != null && group?.isOwner == true &&
-        previousGroupKey == directGroupKey(group.networkName, group.passphrase)
+    private fun watchForGroupLoss() {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                val formed = intent.getParcelableExtra<android.net.wifi.p2p.WifiP2pInfo>(WifiP2pManager.EXTRA_WIFI_P2P_INFO)?.groupFormed
+                if (!shouldCheckForLoss(active, formed)) return
+                // The broadcast can flicker; confirm with the system before signalling recovery.
+                scope.launch {
+                    delay(CONFIRM_DELAY_MS)
+                    val missing = runCatching { direct.groupInfo() }.getOrNull() == null
+                    if (isConfirmedLoss(active, missing)) {
+                        confirmedLoss = true
+                    }
+                }
+            }
+        }
+        receiver = r
+        ContextCompat.registerReceiver(
+            appContext, r,
+            IntentFilter(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    private fun unwatch() {
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancelChildren()
+        receiver?.let { runCatching { appContext.unregisterReceiver(it) } }
+        receiver = null
+    }
+
+    private fun matchesRecoveredGroup(group: DirectGroup?) = DirectSessionPolicy.mayAdoptExistingGroup(
+        previousGroupKey = previousGroupKey,
+        existingKey = group?.let { directGroupKey(it.networkName, it.passphrase) },
+        isOwner = group?.isOwner == true,
+    )
 
     private data class ExistingGroup(val group: DirectGroup?)
+
+    companion object {
+        private const val CONFIRM_DELAY_MS = DirectSessionPolicy.CONFIRM_DELAY_MS
+
+        /** A loss is only suspected while running and when the system says the group is not formed. */
+        fun shouldCheckForLoss(active: Boolean, groupFormed: Boolean?): Boolean =
+            DirectSessionPolicy.shouldCheckForLoss(active, groupFormed)
+
+        /** After the settle delay, confirm only if the session is still active and the group is gone. */
+        fun isConfirmedLoss(active: Boolean, groupInfoMissing: Boolean): Boolean =
+            DirectSessionPolicy.isConfirmedLoss(active, groupInfoMissing)
+    }
 }
 
 internal fun directGroupKey(name: String, passphrase: String) = fingerprint("${name.length}:$name$passphrase")

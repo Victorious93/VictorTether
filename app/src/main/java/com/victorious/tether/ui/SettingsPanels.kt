@@ -47,7 +47,6 @@ import com.victorious.tether.data.Mode
 import com.victorious.tether.data.Privilege
 import com.victorious.tether.data.ProxyDnsMode
 import com.victorious.tether.data.ProxyIdleTimeout
-import com.victorious.tether.data.ThemeMode
 import com.victorious.tether.data.UpstreamPreference
 
 @Composable
@@ -98,10 +97,6 @@ internal fun SettingsPanels(
         }
     }
     Panel("Appearance") {
-        Selection("Theme", config.themeMode, ThemeMode.entries, !locked, ThemeMode::label) { onConfig(config.copy(themeMode = it)) }
-        if (Build.VERSION.SDK_INT >= 31) {
-            SettingSwitch("Use Android dynamic colors", config.dynamicColors, !locked) { onConfig(config.copy(dynamicColors = it)) }
-        }
         SettingSwitch("Vibrate on start and stop", config.haptics, !locked) { onConfig(config.copy(haptics = it)) }
     }
     var showReset by remember { mutableStateOf(false) }

@@ -12,9 +12,9 @@
 *A Victorious Framework project.*
 
 [![Build](https://github.com/Victorious93/VictorTether/actions/workflows/build.yml/badge.svg)](https://github.com/Victorious93/VictorTether/actions/workflows/build.yml)
-![Platform](https://img.shields.io/badge/Android-11%2B-39FF14?logo=android&logoColor=black)
-![Kotlin](https://img.shields.io/badge/Kotlin-Compose-0A0F0A?logo=kotlin&logoColor=39FF14)
-![Tests](https://img.shields.io/badge/JVM%20tests-proxy%2C%20config%20and%20Wi--Fi-39FF14)
+![Platform](https://img.shields.io/badge/Android-11%2B-00E5FF?logo=android&logoColor=0B0F1A)
+![Kotlin](https://img.shields.io/badge/Kotlin-Compose-0B0F1A?logo=kotlin&logoColor=00E5FF)
+![Tests](https://img.shields.io/badge/JVM%20tests-51%20passing-00E5FF)
 ![Device tested](https://img.shields.io/badge/on--device-not%20yet%20verified-FFB000)
 
 </div>
@@ -38,7 +38,7 @@
 | **Session controls** | Foreground service, Quick Settings tile, proxy idle timeout, auto-stop timer, CPU wake lock and optional screen-on and session recovery settings. |
 | **Clean** | No ads, no billing, no analytics. `allowBackup` off. |
 
-> JVM tests cover TCP and UDP proxying, client quotas, DNS settings and upstream selection. CI runs the tests and builds the debug APK. Physical-device verification is pending for Wi-Fi Direct, USB tethering, live VPN routing, and the root and Shizuku helpers. See [GUIDE.md](GUIDE.md).
+> JVM tests cover TCP and UDP proxying, client quotas, DNS settings, upstream selection, and Wi-Fi Direct group-loss confirmation, recovery, Stop and deadline rules (51 passing on this integration checkout). CI runs `testDebugUnitTest`, `assembleDebug` and `lintDebug`, then uploads the debug APK. Physical-device verification is still pending. See [GUIDE.md](GUIDE.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Pick a mode
 
@@ -69,7 +69,7 @@ Open **Tools** for upstream checks and Wi-Fi Direct discovery.
 
 1. Keep the host phone connected to Wi-Fi. Select **Wi-Fi Direct · no root** in **Settings**, then tap **Start tethering** in **Connect**.
 2. On the other phone, scan **Show QR and password** or join the indicated `DIRECT-…` network with that password. Use the address shown under **Proxy address** in the client's Wi-Fi HTTP proxy settings or in an HTTP or SOCKS5 client. Only traffic using the proxy is forwarded.
-3. Leave **Auto-stop** at `0` for a session without a timer. If upstream Wi-Fi drops, the proxy pauses and resumes when Wi-Fi returns. If Android removes the Direct group, VictorTether makes up to three attempts to recreate it. Check **Connect** for new credentials if Android assigns a different group.
+3. Leave **Auto-stop** at `0` for a session without a timer. If upstream Wi-Fi drops, the proxy pauses and resumes when Wi-Fi returns. If Android removes the Direct group, VictorTether confirms the loss (it ignores a single flicker) and then makes up to three attempts to recreate it. Stop and the original auto-stop deadline still end the session and cancel recovery. Check **Connect** for new credentials if Android assigns a different group.
 
 Android's public Wi-Fi Direct configuration has no hidden-SSID setting. The Shizuku helper controls the separate Stealth hotspot mode.
 
@@ -134,12 +134,7 @@ TetherService (foreground)
 
 ## Roadmap
 
-- [ ] On-device verification of every path (see GUIDE.md §1)
-- [ ] Verify the Shizuku backend on a device (code is in; shell-user permissions unconfirmed)
-- [x] Pin upstream traffic to cellular or Wi-Fi
-- [x] Connected proxy client list and access controls
-- [x] SOCKS5 UDP ASSOCIATE
-- [ ] Release signing and reproducible-build notes
+See [ROADMAP.md](ROADMAP.md) for the current build status, remaining work, and device tests.
 
 ## Documentation
 
