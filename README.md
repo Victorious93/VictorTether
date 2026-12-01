@@ -94,12 +94,7 @@ TetherService (foreground)
 
 ## Roadmap
 
-- [ ] On-device verification of every path (see GUIDE.md §1)
-- [ ] Verify the Shizuku backend on a device (code is in; shell-user permissions unconfirmed)
-- [ ] Pin upstream traffic to cellular or Wi-Fi
-- [ ] Connected-client list and per-connection log
-- [ ] SOCKS5 UDP ASSOCIATE
-- [ ] Release signing and reproducible-build notes
+See [ROADMAP.md](ROADMAP.md) for the current build status, remaining work, and device tests.
 
 ## Documentation
 
